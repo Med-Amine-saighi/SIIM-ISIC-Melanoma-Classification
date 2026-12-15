@@ -8,8 +8,8 @@ def main():
     submission = pd.read_csv('JPEG Melanoma 256x256\\sample_submission.csv')
     use_meta = True
 
-    train_df_2019 = pd.read_csv('JPEG Melanoma 256x256\\train.csv')
-    train_dir_2019 = 'JPEG Melanoma 256x256\\train' 
+    train_df_2019 = pd.read_csv('JPEG Melanoma 2019 256x256\\train.csv')
+    train_dir_2019 = 'JPEG Melanoma 2019 256x256\\train'
 
     train_dir = 'JPEG Melanoma 256x256\\train'
     test_dir = 'JPEG Melanoma 256x256\\test'
