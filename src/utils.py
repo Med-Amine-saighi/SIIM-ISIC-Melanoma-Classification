@@ -1,46 +1,43 @@
-import torch
-import numpy as np
-import random
-from sklearn.metrics import roc_auc_score, roc_curve, f1_score, accuracy_score, log_loss
+"""Seeding, timing and running averages."""
 
-# Directory settings
+import math
 import os
+import random
+import time
 
-OUTPUT_DIR = './'
-if not os.path.exists(OUTPUT_DIR):
-    os.makedirs(OUTPUT_DIR)
-
-
-# Utils
-def get_score(y_true, y_pred):
-    score = log_loss(y_true, y_pred)
-    return score
-
-def init_logger(log_file=OUTPUT_DIR+'train.log'):
-    from logging import getLogger, INFO, FileHandler,  Formatter,  StreamHandler
-    logger = getLogger(__name__)
-    logger.setLevel(INFO)
-    handler1 = StreamHandler()
-    handler1.setFormatter(Formatter("%(message)s"))
-    handler2 = FileHandler(filename=log_file)
-    handler2.setFormatter(Formatter("%(message)s"))
-    logger.addHandler(handler1)
-    logger.addHandler(handler2)
-    return logger
-
-LOGGER = init_logger()
+import numpy as np
+import torch
 
 
-def set_seed(seed = 42):
-    '''Sets the seed of the entire notebook so results are the same every time we run.
-    This is for REPRODUCIBILITY.'''
-    np.random.seed(seed)
+def set_seed(seed: int) -> None:
     random.seed(seed)
+    np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)
-    # When running on the CuDNN backend, two further options must be set
     torch.backends.cudnn.deterministic = True
-    # Set a fixed value for the hash seed
-    os.environ['PYTHONHASHSEED'] = str(seed)
-    
-set_seed()
+    os.environ["PYTHONHASHSEED"] = str(seed)
+
+
+class AverageMeter:
+    """Running average of a value weighted by batch size."""
+
+    def __init__(self):
+        self.val = self.sum = self.count = self.avg = 0.0
+
+    def update(self, val: float, n: int = 1) -> None:
+        self.val = val
+        self.sum += val * n
+        self.count += n
+        self.avg = self.sum / self.count
+
+
+def _minutes(seconds: float) -> str:
+    m = math.floor(seconds / 60)
+    return f"{m}m {seconds - m * 60:.0f}s"
+
+
+def time_since(start: float, fraction_done: float) -> str:
+    """Elapsed time and estimated remaining time, e.g. '1m 5s (remain 3m 2s)'."""
+    elapsed = time.time() - start
+    remaining = elapsed / fraction_done - elapsed
+    return f"{_minutes(elapsed)} (remain {_minutes(remaining)})"

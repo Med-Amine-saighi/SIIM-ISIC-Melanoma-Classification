@@ -1,154 +1,52 @@
-# ====================================================
-# Library
-# ====================================================
-import math
+"""One training epoch and one validation pass.
+
+The loop structure follows Y. Nakama's PyTorch starter notebook
+(https://www.kaggle.com/code/yasufuminakama/herbarium-2020-pytorch-resnet18-train).
+"""
+
+import logging
 import time
 
-import scipy as sp
 import numpy as np
-from functools import partial
-import CFG
-
-import cv2
-from PIL import Image
-from PIL import ImageFile
-# sometimes, you will have images without an ending bit
-# this takes care of those kind of (corrupt) images
-ImageFile.LOAD_TRUNCATED_IMAGES = True
-import albumentations as A 
 import torch
-from torch.cuda.amp import autocast, GradScaler
-import warnings
-warnings.filterwarnings('ignore')
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+from utils import AverageMeter, time_since
 
-# Helper functions
-class AverageMeter(object):
-    """Computes and stores the average and current value"""
-    def __init__(self):
-        self.reset()
-
-    def reset(self):
-        self.val = 0
-        self.avg = 0
-        self.sum = 0
-        self.count = 0
-
-    def update(self, val, n=1):
-        self.val = val
-        self.sum += val * n
-        self.count += n
-        self.avg = self.sum / self.count
+log = logging.getLogger(__name__)
 
 
-def asMinutes(s):
-    m = math.floor(s / 60)
-    s -= m * 60
-    return '%dm %ds' % (m, s)
-
-
-def timeSince(since, percent):
-    now = time.time()
-    s = now - since
-    es = s / (percent)
-    rs = es - s
-    return '%s (remain %s)' % (asMinutes(s), asMinutes(rs))
-
-
-def train_fn(fold, train_loader, model, criterion, optimizer, epoch, scheduler, device):
-    if CFG.apex:
-        scaler = GradScaler()
-    batch_time = AverageMeter()
-    data_time = AverageMeter()
-    losses = AverageMeter()
-    scores = AverageMeter()
-    # switch to train mode
+def train_one_epoch(model, loader, criterion, optimizer, scheduler, device, epoch, max_grad_norm, print_freq):
     model.train()
-    start = end = time.time()
-    global_step = 0
-    for step, (images,_ ,labels) in enumerate(train_loader):
-        # measure data loading time
-        data_time.update(time.time() - end)
-        images = images.to(device)
-        labels = labels.to(device)
-        batch_size = labels.size(0)
-        if CFG.apex:
-            with autocast():
-                y_preds = model(images)
-                loss = criterion(y_preds, labels)
-        else:
-            y_preds = model(images)
-            loss = criterion(y_preds, labels)
-        # record loss
-        losses.update(loss.item(), batch_size)
-        if CFG.gradient_accumulation_steps > 1:
-            loss = loss / CFG.gradient_accumulation_steps
-        if CFG.apex:
-            scaler.scale(loss).backward()
-        else:
-            loss.backward()
-        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), CFG.max_grad_norm)
-        if (step + 1) % CFG.gradient_accumulation_steps == 0:
-            if CFG.apex:
-                scaler.step(optimizer)
-                scaler.update()
-            else:
-                optimizer.step()
-            optimizer.zero_grad()
-            global_step += 1
-        # measure elapsed time
-        batch_time.update(time.time() - end)
-        end = time.time()
-        if step % CFG.print_freq == 0 or step == (len(train_loader)-1):
-            print('Epoch: [{0}][{1}/{2}] '
-                  'Elapsed {remain:s} '
-                  'Loss: {loss.val:.4f}({loss.avg:.4f}) '
-                  'Grad: {grad_norm:.4f} '
-                  'LR: {lr:.6f}  '
-                  .format(epoch+1, step, len(train_loader), 
-                          remain=timeSince(start, float(step+1)/len(train_loader)),
-                          loss=losses,
-                          grad_norm=grad_norm,
-                          lr=scheduler.get_lr()[0]))
+    losses = AverageMeter()
+    start = time.time()
+    for step, (images, targets) in enumerate(loader):
+        images, targets = images.to(device), targets.to(device)
+        loss = criterion(model(images), targets)
+        losses.update(loss.item(), targets.size(0))
+        loss.backward()
+        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+        optimizer.step()
+        optimizer.zero_grad()
+        if step % print_freq == 0 or step == len(loader) - 1:
+            log.info(
+                f"Epoch: [{epoch + 1}][{step}/{len(loader)}] "
+                f"Elapsed {time_since(start, (step + 1) / len(loader))} "
+                f"Loss: {losses.val:.4f}({losses.avg:.4f}) "
+                f"Grad: {grad_norm:.4f} "
+                f"LR: {scheduler.get_last_lr()[0]:.6f}"
+            )
     return losses.avg
 
 
-def valid_fn(valid_loader, model, criterion, device):
-    batch_time = AverageMeter()
-    data_time = AverageMeter()
-    losses = AverageMeter()
-    scores = AverageMeter()
-    # switch to evaluation mode
+@torch.no_grad()
+def validate(model, loader, criterion, device):
+    """Return the mean validation loss and the softmax probabilities, in loader order."""
     model.eval()
-    preds = []
-    start = end = time.time()
-    for step, (images,_ ,labels) in enumerate(valid_loader):
-        # measure data loading time
-        data_time.update(time.time() - end)
-        
-        images = images.to(device)
-        labels = labels.to(device)
-        batch_size = labels.size(0)
-        # compute loss
-        with torch.no_grad():
-            y_preds = model(images)
-        preds.append(y_preds.softmax(1).to('cpu').numpy())
-        loss = criterion(y_preds, labels)
-        losses.update(loss.item(), batch_size)
-        if CFG.gradient_accumulation_steps > 1:
-            loss = loss / CFG.gradient_accumulation_steps
-        # measure elapsed time
-        batch_time.update(time.time() - end)
-        end = time.time()
-        if step % CFG.print_freq == 0 or step == (len(valid_loader)-1):
-            print('EVAL: [{0}/{1}] '
-                  'Elapsed {remain:s} '
-                  'Loss: {loss.val:.4f}({loss.avg:.4f}) '
-                  .format(step, len(valid_loader),
-                          loss=losses,
-                          remain=timeSince(start, float(step+1)/len(valid_loader))))
-    predictions = np.concatenate(preds)
-    return losses.avg, predictions
-
-
+    losses = AverageMeter()
+    probs = []
+    for images, targets in loader:
+        images, targets = images.to(device), targets.to(device)
+        logits = model(images)
+        losses.update(criterion(logits, targets).item(), targets.size(0))
+        probs.append(logits.softmax(1).cpu().numpy())
+    return losses.avg, np.concatenate(probs)
