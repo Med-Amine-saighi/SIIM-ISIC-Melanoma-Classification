@@ -33,7 +33,7 @@ class AverageMeter:
 
 def _minutes(seconds: float) -> str:
     m = math.floor(seconds / 60)
-    return f"{m}m {seconds - m * 60:.0f}s"
+    return f"{m}m {int(seconds - m * 60)}s"
 
 
 def time_since(start: float, fraction_done: float) -> str:
