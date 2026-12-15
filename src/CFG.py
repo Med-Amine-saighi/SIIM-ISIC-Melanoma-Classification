@@ -1,5 +1,5 @@
 apex=False
-debug=True
+debug=False
 print_freq=100
 size=256
 num_workers=2
@@ -57,7 +57,7 @@ fc_dim=512
 early_stopping_steps=5
 grad_cam=False
 seed=42
-batch_size = 64
+batch_size = 128
 smoothing=0.05
 t1=0.3 # bi-tempered-loss https://www.kaggle.com/c/cassava-leaf-disease-classification/discussion/202017
 t2=1.0 # bi-tempered-loss https://www.kaggle.com/c/cassava-leaf-disease-classification/discussion/202017
